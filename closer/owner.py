@@ -69,6 +69,13 @@ def period_start(period: str, now: datetime | None = None) -> tuple[datetime, da
     return now - timedelta(days=days), None
 
 
+def _hhmm(ts: str) -> str:
+    try:
+        return datetime.fromisoformat(ts).astimezone(MSK).strftime("%H:%M")
+    except ValueError:
+        return "?"
+
+
 def iso_z(dt: datetime | None) -> str | None:
     if dt is None:
         return None
@@ -77,13 +84,14 @@ def iso_z(dt: datetime | None) -> str | None:
 
 class OwnerAgent:
     def __init__(self, shop: Shop, store: Store, llm: LLM, mcp: YooKassaMCP, payments: PaymentService,
-                 catalog: CatalogService | None = None):
+                 catalog: CatalogService | None = None, reminder_schedule: list[int] | None = None):
         self.shop = shop
         self.store = store
         self.llm = llm
         self.mcp = mcp
         self.payments = payments
         self.catalog = catalog
+        self.reminder_schedule = reminder_schedule or []
 
     async def sales_report(self, period: str) -> dict:
         start, end = period_start(period)
@@ -163,9 +171,13 @@ class OwnerAgent:
                 "Все цифры бери только из инструментов, ничего не придумывай. Перед изменением каталога найди "
                 "товар через list_products; если неясно, какой товар имеется в виду, — уточни. После изменения "
                 "коротко подтверди, что именно поменялось. "
+                f"Неоплатившим покупателям агент сам напоминает об оплате ({self._schedule_text()}) — "
+                "не советуй владельцу напоминать вручную. Данные меняются со временем: прошлые ответы в истории "
+                "(время в квадратных скобках) были верны на свой момент — не называй их ошибкой и не извиняйся. "
                 "Отвечай коротко, по делу, с выводом и одной рекомендацией, если она уместна. Без markdown-таблиц. "
                 f"Сейчас {datetime.now(MSK):%d.%m.%Y %H:%M} МСК.")},
-            *self.store.history("owner", limit=10),
+            *[{"role": m["role"], "content": f"[{_hhmm(m['ts'])}] {m['content']}"}
+              for m in self.store.history_ts("owner", limit=10)],
             {"role": "user", "content": text},
         ]
         events: list[dict] = []
@@ -182,5 +194,12 @@ class OwnerAgent:
                 messages.append({"role": "tool", "tool_call_id": call.id,
                                  "content": json.dumps(result, ensure_ascii=False, default=str)})
         self.store.add_message("owner", "user", text)
-        self.store.add_message("owner", "assistant", answer or "Не получилось ответить, попробуйте переформулировать.")
-        return plain(answer), events
+        answer = plain(answer) or "Не получилось ответить, попробуйте переформулировать."
+        self.store.add_message("owner", "assistant", answer)
+        return answer, events
+
+    def _schedule_text(self) -> str:
+        if not self.reminder_schedule:
+            return "по расписанию"
+        parts = [f"через {s // 3600} ч" if s >= 3600 else f"через {max(1, s // 60)} мин" for s in self.reminder_schedule]
+        return ", ".join(parts) + " после выставления счёта, ночью не пишет"

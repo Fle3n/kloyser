@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS orders (
     customer_json TEXT,
     reminders INTEGER NOT NULL DEFAULT 0,
     last_reminder_at TEXT,
+    refunded TEXT NOT NULL DEFAULT '0',
     created_at TEXT NOT NULL,
     paid_at TEXT
 );
@@ -122,6 +123,7 @@ class Order:
     last_reminder_at: str | None
     created_at: str
     paid_at: str | None
+    refunded: Decimal = Decimal("0")
 
 
 class Store:
@@ -133,6 +135,10 @@ class Store:
         self._lock = threading.Lock()
         with self._lock:
             self._db.executescript(SCHEMA)
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(orders)")}
+            if "refunded" not in cols:  # миграция базы, созданной до учёта возвратов
+                self._db.execute("ALTER TABLE orders ADD COLUMN refunded TEXT NOT NULL DEFAULT '0'")
+                self._db.commit()
 
     def _exec(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
         with self._lock:
@@ -187,6 +193,11 @@ class Store:
                          (chat_key, after_id, limit))
         return [dict(r) for r in rows]
 
+    def history_ts(self, chat_key: str, limit: int = 20) -> list[dict]:
+        rows = self._all("SELECT role, content, ts FROM messages WHERE chat_key=? ORDER BY id DESC LIMIT ?",
+                         (chat_key, limit))
+        return [dict(r) for r in reversed(rows)]
+
     def history(self, chat_key: str, limit: int = 20) -> list[dict]:
         rows = self._all("SELECT role, content FROM messages WHERE chat_key=? ORDER BY id DESC LIMIT ?",
                          (chat_key, limit))
@@ -225,7 +236,7 @@ class Store:
         return [self._to_order(r) for r in self._all(sql, tuple(params))]
 
     def open_order(self, chat_key: str) -> Order | None:
-        for o in self.orders(chat_key=chat_key, limit=5):
+        for o in self.orders(chat_key=chat_key, limit=10):
             if o.status in {"awaiting_payment", "pending_approval"}:
                 return o
         return None
@@ -235,7 +246,8 @@ class Store:
         return Order(r["id"], r["chat_key"], r["shop"], json.loads(r["lines_json"]), Decimal(r["total"]),
                      r["status"], r["kind"], r["yk_id"], r["pay_url"], r["payment_id"],
                      json.loads(r["customer_json"]) if r["customer_json"] else None,
-                     r["reminders"], r["last_reminder_at"], r["created_at"], r["paid_at"])
+                     r["reminders"], r["last_reminder_at"], r["created_at"], r["paid_at"],
+                     Decimal(r["refunded"] or "0"))
 
     # --- согласования владельца ------------------------------------------------------------
 

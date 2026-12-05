@@ -83,7 +83,7 @@ class PaymentService:
 
     async def refresh(self, order: Order) -> Order:
         """Проверяет статус оплаты в ЮKassa и обновляет заказ."""
-        if not order.yk_id or order.status in {"paid", "canceled", "expired", "refunded"}:
+        if not order.yk_id or order.status in {"paid", "canceled", "expired", "refunded", "partially_refunded"}:
             return order
         if order.kind == "invoice":
             inv = await self.mcp.call("get_invoice", {"id": order.yk_id})
@@ -132,7 +132,7 @@ class PaymentService:
             "receipt": receipt,
         })
         status = "refunded" if already + amount == order.total else "partially_refunded"
-        self.store.update_order(order.id, status=status)
+        self.store.update_order(order.id, status=status, refunded=str(already + amount))
         return {**res, "refunded_now": money(amount), "refunded_total": money(already + amount)}
 
     async def receipts(self, order: Order) -> list[dict]:

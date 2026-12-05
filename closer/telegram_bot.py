@@ -255,7 +255,7 @@ def build_dispatcher(app: Closer, bot: Bot) -> Dispatcher:
                 await cb.answer("Корзина пуста — выберите что-нибудь в каталоге", show_alert=True)
                 return
             await cb.answer("Оформляем")
-            await answer_customer(chat, "Хочу оформить заказ из корзины")
+            await answer_customer(chat, "Хочу оформить заказ — товары уже выбрал в корзине кнопками.")
             return
         try:
             note = apply_button(app.shop, chat.cart, action, sku)

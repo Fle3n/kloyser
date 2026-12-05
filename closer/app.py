@@ -50,7 +50,8 @@ class Closer:
                                           settings.llm_timeout)
         self.payments = PaymentService(self.mcp, self.shop, self.store)
         self.sales = SalesAgent(self.shop, self.store, self.llm, self.payments, settings.autopilot_limit)
-        self.owner = OwnerAgent(self.shop, self.store, self.llm, self.mcp, self.payments, self.catalog)
+        self.owner = OwnerAgent(self.shop, self.store, self.llm, self.mcp, self.payments, self.catalog,
+                                settings.reminder_after)
         self.followup = FollowUp(self.shop, self.store, self.llm, self.payments, settings.reminder_after)
         self.outbox: Outbox | None = None
 
@@ -106,7 +107,13 @@ class Closer:
                     f"{items}\nВыставить счёт покупателю?")
         else:
             part = a["payload"].get("items")
-            what = "частичный: " + ", ".join(f"{k} × {v}" for k, v in part.items()) if part else f"полный, {fmt_rub(o.total)}"
+            if part:
+                picked = [(d["name"], int(part[d["sku"]]), Decimal(d["unit_price"]) * int(part[d["sku"]]))
+                          for d in o.lines if part.get(d["sku"])]
+                what = ("частичный, " + fmt_rub(sum((s for *_, s in picked), Decimal("0"))) + ": "
+                        + ", ".join(f"{n} × {q}" for n, q, _ in picked))
+            else:
+                what = f"полный, {fmt_rub(o.total)}"
             text = f"↩️ Возврат по заказу №{o.id} ({what}).\nПричина: {a['payload'].get('reason') or '—'}\nВернуть деньги?"
         await self.outbox.to_owner(text, [("✅ Да", f"ap:{approval_id}:yes"), ("❌ Нет", f"ap:{approval_id}:no")])
 

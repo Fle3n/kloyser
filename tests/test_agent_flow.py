@@ -67,7 +67,7 @@ async def test_changed_order_reissues(make_app):
     app.llm.push(call("add_to_cart", sku="PINE-400", qty=1), call("checkout"), say("Новая ссылка"))
     await app.on_customer_message(app.store.get_chat(chat.chat_key), "лучше хвою вместо лаванды")
     orders = app.store.orders(chat_key=chat.chat_key)
-    assert [o.status for o in orders] == ["awaiting_payment", "canceled"]
+    assert [o.status for o in orders] == ["awaiting_payment", "replaced"]
     assert orders[0].total == Decimal("1590.00")
 
 
@@ -180,3 +180,44 @@ async def test_gateway_resolves_public_tool_names(make_app):
     assert app.mcp.has("get_refunds_list")
     page = await app.mcp.call("get_payments_list", {"limit": 5})
     assert page["items"] == []
+
+
+async def test_reopen_order_to_add_item(make_app):
+    """Живой тест: «добавьте в этот же заказ» — агент возвращает заказ в корзину и выставляет новый счёт."""
+    app = await make_app()
+    chat = app.store.chat("tg", 20)
+    await _checkout(app, chat)
+    first = app.store.orders(chat_key=chat.chat_key)[0]
+    app.llm.push(call("reopen_order"), call("add_to_cart", sku="PINE-400", qty=1), call("checkout"), say("Новая ссылка"))
+    result = await app.on_customer_message(app.store.get_chat(chat.chat_key), "добавьте в этот же заказ хвою")
+    assert result.tool_trace[0]["result"]["cart"]["total"] == "1780.00"
+    new, old = app.store.orders(chat_key=chat.chat_key)[:2]
+    assert new.total == Decimal("3370.00") and new.status == "awaiting_payment"
+    assert old.id == first.id and old.status == "replaced"
+
+
+async def test_replaced_order_payment_is_still_noticed(make_app):
+    """Если покупатель всё-таки оплатил старую ссылку, дожим это увидит."""
+    app = await make_app()
+    chat = app.store.chat("tg", 21)
+    await _checkout(app, chat)
+    old = app.store.orders(chat_key=chat.chat_key)[0]
+    app.store.update_order(old.id, status="replaced")
+    app.mock.pay(old.yk_id)
+    actions = await app.run_followup_once()
+    assert [(a.kind, a.order_id) for a in actions] == [("paid", old.id)]
+    assert app.store.order(old.id).status == "paid"
+
+
+async def test_agent_state_shows_paid_and_refunded_orders(make_app):
+    """Живой тест: агент «опроверг» реальный возврат, потому что не видел статусов заказов."""
+    app = await make_app()
+    chat = app.store.chat("tg", 22)
+    await _checkout(app, chat)
+    order = app.store.orders(chat_key=chat.chat_key)[0]
+    app.mock.pay(order.yk_id)
+    await app.run_followup_once()
+    await app.payments.refund(app.store.order(order.id), {"LAV-200": 1}, "треснула")
+    prompt = app.sales.system_prompt(app.store.get_chat(chat.chat_key))
+    assert f"№{order.id} (Свеча «Лаванда», 200 мл × 2)" in prompt
+    assert "оплачен, частичный возврат, возвращено 890 ₽" in prompt
