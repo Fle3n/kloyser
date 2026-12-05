@@ -60,15 +60,16 @@ async def test_repeat_checkout_does_not_duplicate(make_app):
     assert len(app.mock.invoices) == 1
 
 
-async def test_changed_order_reissues(make_app):
+async def test_separate_order_keeps_first_invoice(make_app):
+    """Живой тест: «и ещё отдельный заказ» не должен отменять уже выставленный счёт."""
     app = await make_app()
     chat = app.store.chat("tg", 5)
     await _checkout(app, chat)
-    app.llm.push(call("add_to_cart", sku="PINE-400", qty=1), call("checkout"), say("Новая ссылка"))
-    await app.on_customer_message(app.store.get_chat(chat.chat_key), "лучше хвою вместо лаванды")
+    app.llm.push(call("add_to_cart", sku="PINE-400", qty=1), call("checkout"), say("Вторая ссылка"))
+    await app.on_customer_message(app.store.get_chat(chat.chat_key), "и ещё отдельно хвою")
     orders = app.store.orders(chat_key=chat.chat_key)
-    assert [o.status for o in orders] == ["awaiting_payment", "replaced"]
-    assert orders[0].total == Decimal("1590.00")
+    assert [o.status for o in orders] == ["awaiting_payment", "awaiting_payment"]
+    assert orders[0].total == Decimal("1590.00") and len(app.mock.invoices) == 2
 
 
 async def test_large_order_needs_owner_approval(make_app):

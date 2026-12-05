@@ -60,7 +60,22 @@ class Closer:
 
     async def start(self) -> list[str]:
         tools = await self.mcp.discover()
+        await self._sync_refunds()
         return sorted(tools)
+
+    async def _sync_refunds(self) -> None:
+        """Сверяет суммы возвратов с ЮKassa: возврат мог пройти до учёта в базе или из личного кабинета."""
+        for status in ("paid", "partially_refunded", "refunded"):
+            for o in self.store.orders(status=status, limit=200):
+                if not o.payment_id:
+                    continue
+                try:
+                    total = await self.payments.refunded_total(o.payment_id)
+                except McpError:
+                    return
+                if total != o.refunded:
+                    new_status = o.status if total == 0 else ("refunded" if total >= o.total else "partially_refunded")
+                    self.store.update_order(o.id, refunded=str(total), status=new_status)
 
     # --- входящие ------------------------------------------------------------------------
 
