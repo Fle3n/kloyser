@@ -11,6 +11,11 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# Модель агента — Claude Haiku 5.5. Запасные модели подключаются автоматически, если основная
+# не ответила (перегрузка, ошибка, сбой провайдера): бот не замолкает посреди продажи.
+PRIMARY_MODEL = "anthropic/claude-haiku-5.5"
+FALLBACK_MODELS = ["openai/gpt-6-luna", "z-ai/glm-5.3-flash"]
+
 
 def _list(value: str | None) -> list[str]:
     return [v.strip() for v in (value or "").split(",") if v.strip()]
@@ -20,7 +25,7 @@ def _list(value: str | None) -> list[str]:
 class Settings:
     llm_api_key: str = ""
     llm_base_url: str = "https://routerai.ru/api/v1"
-    llm_models: list[str] = field(default_factory=lambda: ["openai/gpt-6-luna"])
+    llm_models: list[str] = field(default_factory=lambda: [PRIMARY_MODEL, *FALLBACK_MODELS])
     llm_timeout: float = 45.0
 
     mcp_url: str = "https://mcp.yookassa.ru/hackathon"
@@ -55,7 +60,9 @@ def load_settings(env_file: str | os.PathLike | None = None) -> Settings:
     s = Settings()
     s.llm_api_key = os.getenv("LLM_API_KEY", "")
     s.llm_base_url = os.getenv("LLM_BASE_URL", s.llm_base_url)
-    s.llm_models = _list(os.getenv("LLM_MODELS")) or s.llm_models
+    models = _list(os.getenv("LLM_MODELS")) or [PRIMARY_MODEL]
+    # запасные модели всегда в конце цепочки, даже если в .env указана только основная
+    s.llm_models = models + [m for m in FALLBACK_MODELS if m not in models]
     s.mcp_url = os.getenv("YOOKASSA_MCP_URL", s.mcp_url)
     s.mcp_token = os.getenv("YOOKASSA_MCP_TOKEN", "")
     s.telegram_bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "")

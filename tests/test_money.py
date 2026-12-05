@@ -69,3 +69,14 @@ def test_catalog_csv(tmp_path):
     catalog = load_catalog_csv(path)
     assert catalog["A1"].price == Decimal("2400.00")
     assert catalog["A1"].aliases == ("наполеон", "торт")
+
+
+def test_fallback_models_always_in_chain(tmp_path, monkeypatch):
+    from closer.config import FALLBACK_MODELS, PRIMARY_MODEL, load_settings
+
+    empty = tmp_path / "empty.env"
+    empty.write_text("", encoding="utf-8")
+    monkeypatch.setenv("LLM_MODELS", PRIMARY_MODEL)
+    assert load_settings(empty).llm_models == [PRIMARY_MODEL, *FALLBACK_MODELS]
+    monkeypatch.delenv("LLM_MODELS")
+    assert load_settings(empty).llm_models[0] == PRIMARY_MODEL
