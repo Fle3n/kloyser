@@ -17,7 +17,7 @@ from .mcp_gateway import McpError, YooKassaMCP
 from .payments import PaymentService
 from .shop import Shop, fmt_rub
 from .catalog import CatalogService
-from .limits import LimitError, OrderLimit
+from .limits import LimitError, OrderLimit, ReminderSchedule
 from .store import Store
 
 MSK = timezone(timedelta(hours=3))
@@ -56,6 +56,9 @@ OWNER_TOOLS = [
     _fn("set_order_limit", "Изменить лимит крупного заказа: дороже этой суммы счёт выставляется только после "
         "подтверждения владельца кнопкой. 0 — без лимита.",
         {"amount": {"type": "string", "description": "Сумма в рублях, например 20000; 0 — без лимита"}}, ["amount"]),
+    _fn("set_reminders", "Изменить, когда агент напоминает неоплатившим покупателям: время после выставления счёта, "
+        "например «10 мин, 24 ч». 0 — не напоминать.",
+        {"schedule": {"type": "string", "description": "Например: 10 мин, 3 ч, 1 дн; 0 — выключить"}}, ["schedule"]),
     _fn("remove_product", "Убрать товар из каталога (покупатели больше не смогут его заказать)",
         {"sku": {"type": "string"}}, ["sku"]),
 ]
@@ -88,7 +91,7 @@ def iso_z(dt: datetime | None) -> str | None:
 
 class OwnerAgent:
     def __init__(self, shop: Shop, store: Store, llm: LLM, mcp: YooKassaMCP, payments: PaymentService,
-                 catalog: CatalogService | None = None, reminder_schedule: list[int] | None = None,
+                 catalog: CatalogService | None = None, reminder_schedule: ReminderSchedule | None = None,
                  order_limit: OrderLimit | None = None):
         self.shop = shop
         self.store = store
@@ -96,7 +99,7 @@ class OwnerAgent:
         self.mcp = mcp
         self.payments = payments
         self.catalog = catalog
-        self.reminder_schedule = reminder_schedule or []
+        self.reminder_schedule = reminder_schedule
         self.order_limit = order_limit
 
     async def sales_report(self, period: str) -> dict:
@@ -150,6 +153,11 @@ class OwnerAgent:
                                                       chat_key=o.chat_key, order_id=o.id)
                 events.append({"type": "approval_needed", "approval_id": approval_id, "order_id": o.id})
                 return {"ok": True, "note": "Кнопка подтверждения возврата отправлена владельцу."}
+            if name == "set_reminders":
+                if self.reminder_schedule is None:
+                    return {"ok": False, "error": "Настройка напоминаний недоступна"}
+                self.reminder_schedule.set(args.get("schedule"))
+                return {"ok": True, "reminders": self.reminder_schedule.describe()}
             if name == "set_order_limit":
                 if self.order_limit is None:
                     return {"ok": False, "error": "Настройка лимита недоступна"}
@@ -184,7 +192,8 @@ class OwnerAgent:
                 "коротко подтверди, что именно поменялось. "
                 f"Лимит крупного заказа сейчас: {self.order_limit.describe() if self.order_limit else 'не задан'} "
                 "(дороже — счёт только после кнопки владельца; 0 — без лимита), владелец может его изменить. "
-                f"Неоплатившим покупателям агент сам напоминает об оплате ({self._schedule_text()}) — "
+                f"Неоплатившим покупателям агент сам напоминает об оплате ({self._schedule_text()}; владелец может "
+                "изменить расписание) — "
                 "не советуй владельцу напоминать вручную. Данные меняются со временем: прошлые ответы в истории "
                 "(время в квадратных скобках) были верны на свой момент — не называй их ошибкой и не извиняйся. "
                 "Отвечай коротко, по делу, с выводом и одной рекомендацией, если она уместна. Без markdown-таблиц. "
@@ -212,7 +221,6 @@ class OwnerAgent:
         return answer, events
 
     def _schedule_text(self) -> str:
-        if not self.reminder_schedule:
+        if self.reminder_schedule is None:
             return "по расписанию"
-        parts = [f"через {s // 3600} ч" if s >= 3600 else f"через {max(1, s // 60)} мин" for s in self.reminder_schedule]
-        return ", ".join(parts) + " после выставления счёта, ночью не пишет"
+        return self.reminder_schedule.describe() + ", ночью не пишет"

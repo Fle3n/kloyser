@@ -191,17 +191,22 @@ def build_web_app(app: Closer, panel_key: str, open_edit: bool = False) -> web.A
     async def get_settings(_: web.Request) -> web.Response:
         limit = app.order_limit.get()
         return web.json_response({"order_limit": str(limit) if limit is not None else "0",
-                                  "order_limit_text": app.order_limit.describe()})
+                                  "order_limit_text": app.order_limit.describe(),
+                                  "reminders": app.reminders.short(), "reminders_text": app.reminders.describe()})
 
     @routes.post("/api/settings")
     async def save_settings(request: web.Request) -> web.Response:
         require_edit(request)
         body = await request.json()
         try:
-            app.order_limit.set(body.get("order_limit"))
+            if "order_limit" in body:
+                app.order_limit.set(body.get("order_limit"))
+            if "reminders" in body:
+                app.reminders.set(body.get("reminders"))
         except LimitError as e:
             return web.json_response({"error": str(e)}, status=400)
-        return web.json_response({"ok": True, "order_limit_text": app.order_limit.describe()})
+        return web.json_response({"ok": True, "order_limit_text": app.order_limit.describe(),
+                                  "reminders_text": app.reminders.describe()})
 
     @routes.get("/api/approvals")
     async def approvals(_: web.Request) -> web.Response:

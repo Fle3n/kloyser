@@ -38,6 +38,7 @@ OWNER_HELP = """Я — Клоузер, ИИ-продавец вашего маг
 Каталог тоже веду я: «добавь свечу „Кедр“ за 1590», «подними лаванду до 950», «хвоя закончилась».
 Команды: /summary — сводка за сегодня, /orders — последние заказы, /log — журнал решений агента,
 /limit 20000 — лимит крупного заказа: дороже — счёт только после вашей кнопки (/limit 0 — без лимита).
+/reminders 10м 24ч — когда напоминать неоплатившим (/reminders 0 — не напоминать).
 /buyer — посмотреть на бота глазами покупателя (сделать тестовый заказ), /owner — вернуться в режим владельца."""
 
 BUYER_HELP = ("🛒 Режим покупателя. Пишите как клиент магазина: «хочу две лавандовые свечи» — или выбирайте в /catalog. "
@@ -52,6 +53,7 @@ OWNER_COMMANDS = [BotCommand(command="summary", description="Сводка за �
                   BotCommand(command="orders", description="Последние заказы"),
                   BotCommand(command="log", description="Журнал решений агента"),
                   BotCommand(command="limit", description="Лимит крупного заказа (0 — без лимита)"),
+                  BotCommand(command="reminders", description="Когда напоминать об оплате"),
                   BotCommand(command="buyer", description="Режим покупателя (тестовый заказ)"),
                   BotCommand(command="owner", description="Режим владельца"),
                   *BUYER_COMMANDS[:2]]
@@ -226,6 +228,22 @@ def build_dispatcher(app: Closer, bot: Bot) -> Dispatcher:
             await message.answer("Готово: лимита нет — агент выставляет счёт на любую сумму сам.")
         else:
             await message.answer(f"Готово: заказы дороже {app.order_limit.describe()} — только после вашей кнопки «Да».")
+
+    @dp.message(Command("reminders"), F.chat.type == "private")
+    async def on_reminders(message: Message) -> None:
+        if not is_owner(message.from_user.id):
+            return
+        arg = (message.text or "").partition(" ")[2].strip()
+        if not arg:
+            await message.answer("Напоминания об оплате: " + app.reminders.describe() + ". Ночью агент не пишет."
+                                 + chr(10) + "Изменить: /reminders 10м 24ч, выключить: /reminders 0")
+            return
+        try:
+            app.reminders.set(arg)
+        except LimitError as e:
+            await message.answer(str(e))
+            return
+        await message.answer("Готово: " + app.reminders.describe() + ".")
 
     @dp.message(Command("buyer"), F.chat.type == "private")
     async def on_buyer(message: Message) -> None:

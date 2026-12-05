@@ -72,3 +72,71 @@ async def test_limit_in_web_cabinet_requires_key(make_app):
         assert (await (await client.get("/api/settings")).json())["order_limit"] == "0"
     finally:
         await client.close()
+
+
+# --- напоминания ---
+
+from datetime import datetime, timedelta, timezone
+
+from closer.limits import ReminderSchedule, parse_schedule
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("10 мин, 24 ч", [600, 86400]), ("10м 24ч", [600, 86400]), ("15 минут и 3 часа", [900, 10800]),
+    ("10", [600]), ("1 день", [86400]), ("0", []), ("не напоминать", []),
+])
+def test_parse_schedule(raw, expected):
+    assert parse_schedule(raw) == expected
+
+
+@pytest.mark.parametrize("raw", ["скоро", "30 сек", "10 лет", "1м 2м 3м 4м 5м 6м"])
+def test_parse_schedule_rejects(raw):
+    with pytest.raises(LimitError):
+        parse_schedule(raw)
+
+
+def test_reminder_schedule_default_set_off():
+    rs = ReminderSchedule(Store(":memory:"), [600, 86400])
+    assert rs.get() == [600, 86400] and rs.describe() == "через 10 мин и через 1 дн после счёта"
+    rs.set("15 мин")
+    assert rs.get() == [900] and rs.short() == "15 мин"
+    rs.set("0")
+    assert rs.get() == [] and rs.describe() == "напоминания выключены"
+
+
+async def test_followup_uses_live_schedule(make_app):
+    app = await make_app()
+    app.followup.quiet_hours = None
+    chat = app.store.chat("tg", 50)
+    app.llm.push(call("add_to_cart", sku="LAV-200", qty=1), call("save_contact", contact="a@a.ru"),
+                 call("checkout"), say("Ссылка"))
+    await app.on_customer_message(chat, "лаванду, оформляйте")
+    soon = datetime.now(timezone.utc) + timedelta(minutes=12)
+    app.reminders.set("0")  # владелец выключил напоминания
+    assert await app.followup.tick(soon) == []
+    app.reminders.set("10 мин")  # и включил снова: через 10 минут
+    app.llm.push(call("send_reminder", text="Напоминаю про заказ"))
+    actions = await app.followup.tick(soon)
+    assert [a.kind for a in actions] == ["reminder"]
+
+
+async def test_owner_changes_reminders_from_chat(make_app):
+    app = await make_app()
+    app.llm.push(call("set_reminders", schedule="15 мин, 3 ч"), say("Готово"))
+    await app.on_owner_message("напоминай через 15 минут и через 3 часа")
+    assert app.reminders.get() == [900, 10800]
+
+
+async def test_reminders_in_web_cabinet(make_app):
+    app = await make_app()
+    app.outbox = RoutingOutbox(app, None)
+    client = TestClient(TestServer(build_web_app(app, "k")))
+    await client.start_server()
+    try:
+        r = await client.post("/api/settings", json={"reminders": "20 мин"}, headers={"X-Panel-Key": "k"})
+        assert (await r.json())["reminders_text"] == "через 20 мин после счёта"
+        r = await client.post("/api/settings", json={"reminders": "скоро"}, headers={"X-Panel-Key": "k"})
+        assert r.status == 400
+        assert (await (await client.get("/api/settings")).json())["reminders"] == "20 мин"
+    finally:
+        await client.close()

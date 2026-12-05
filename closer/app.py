@@ -9,7 +9,7 @@ from typing import Protocol
 
 from .agent import AgentResult, SalesAgent
 from .catalog import CatalogService
-from .limits import OrderLimit
+from .limits import OrderLimit, ReminderSchedule
 from .config import Settings
 from .followup import FollowUp, FollowUpAction
 from .llm import LLM, OpenAICompatLLM
@@ -64,9 +64,10 @@ class Closer:
         self.payments = PaymentService(self.mcp, self.shop, self.store)
         self.order_limit = OrderLimit(self.store, self.shop.autopilot_limit or settings.autopilot_limit)
         self.sales = SalesAgent(self.shop, self.store, self.llm, self.payments, self.order_limit)
+        self.reminders = ReminderSchedule(self.store, settings.reminder_after)
         self.owner = OwnerAgent(self.shop, self.store, self.llm, self.mcp, self.payments, self.catalog,
-                                settings.reminder_after, self.order_limit)
-        self.followup = FollowUp(self.shop, self.store, self.llm, self.payments, settings.reminder_after)
+                                self.reminders, self.order_limit)
+        self.followup = FollowUp(self.shop, self.store, self.llm, self.payments, self.reminders)
         self.outbox: Outbox | None = None
 
     def _audit_mcp(self, kind: str, entry: dict) -> None:

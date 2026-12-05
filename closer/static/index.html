@@ -101,6 +101,13 @@
           <button class="btn" type="submit" id="limitBtn">Сохранить</button>
         </form>
         <div class="err" id="limitErr"></div>
+        <h2 style="margin-top:18px">Напоминания об оплате</h2>
+        <p class="note" style="margin:0 0 12px">Когда агент напомнит неоплатившему покупателю — время после выставления счёта, например «10 мин, 24 ч». 0 — не напоминать. Ночью агент не пишет.</p>
+        <form id="remForm" style="display:flex;gap:10px;align-items:center;max-width:520px" autocomplete="off">
+          <input name="reminders" placeholder="10 мин, 24 ч">
+          <button class="btn" type="submit" id="remBtn">Сохранить</button>
+        </form>
+        <div class="err" id="remErr"></div>
       </div>
       <div class="card">
         <h2>Ждут вашего решения</h2>
@@ -230,6 +237,9 @@ async function loadLimit() {
   const f = $('limitForm');
   if (document.activeElement !== f.limit) f.limit.value = Number(st.order_limit) ? Number(st.order_limit) : 0;
   f.limit.disabled = !canEdit; $('limitBtn').disabled = !canEdit;
+  const rf = $('remForm');
+  if (document.activeElement !== rf.reminders) rf.reminders.value = st.reminders;
+  rf.reminders.disabled = !canEdit; $('remBtn').disabled = !canEdit;
   if (!canEdit) $('limitErr').textContent = 'Изменить можно по ссылке кабинета с ключом';
 }
 $('limitForm').addEventListener('submit', async (e) => {
@@ -239,6 +249,14 @@ $('limitForm').addEventListener('submit', async (e) => {
     $('limitErr').textContent = ''; alert(r.order_limit_text === 'без лимита' ? 'Лимит отключён' : `Лимит: ${r.order_limit_text}`);
     loadShop(); loadLimit();
   } catch (err) { $('limitErr').textContent = err.message; }
+});
+
+$('remForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api('/api/settings', { method: 'POST', body: JSON.stringify({ reminders: e.target.reminders.value }) });
+    $('remErr').textContent = ''; alert('Напоминания: ' + r.reminders_text); loadLimit();
+  } catch (err) { $('remErr').textContent = err.message; }
 });
 
 // --- обзор ---

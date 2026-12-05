@@ -13,6 +13,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from .limits import ReminderSchedule
 from .llm import LLM
 from .mcp_gateway import McpError
 from .payments import PaymentService
@@ -49,13 +50,18 @@ def _parse(ts: str) -> datetime:
 
 class FollowUp:
     def __init__(self, shop: Shop, store: Store, llm: LLM, payments: PaymentService,
-                 schedule: list[int], quiet_hours: tuple[int, int] | None = (22, 9)):
+                 schedule: "list[int] | ReminderSchedule", quiet_hours: tuple[int, int] | None = (22, 9)):
         self.shop = shop
         self.store = store
         self.llm = llm
         self.payments = payments
-        self.schedule = schedule
+        self._schedule = schedule
         self.quiet_hours = quiet_hours
+
+    @property
+    def schedule(self) -> list[int]:
+        src = self._schedule
+        return src.get() if hasattr(src, "get") else list(src)
 
     def _quiet(self, now: datetime) -> bool:
         if not self.quiet_hours:

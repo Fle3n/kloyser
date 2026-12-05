@@ -41,7 +41,7 @@ class Settings:
     autopilot_limit: Decimal = Decimal("15000")
     # Дожим: как часто проверять неоплаченные заказы и когда напоминать (секунды).
     followup_interval: int = 60
-    reminder_after: list[int] = field(default_factory=lambda: [3600, 86400])
+    reminder_after: list[int] = field(default_factory=lambda: [600, 86400])  # 10 минут и сутки
 
     # Веб-кабинет продавца и веб-чат покупателя
     web_host: str = "127.0.0.1"
