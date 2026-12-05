@@ -309,6 +309,14 @@ class Store:
         self._exec("INSERT INTO kv(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                    (key, value))
 
+    def reset_conversations(self) -> int:
+        """Очищает переписку и корзины (перед демо); заказы, каталог и журнал остаются."""
+        n = self._all("SELECT COUNT(*) AS n FROM messages")[0]["n"]
+        self._exec("DELETE FROM messages")
+        self._exec("UPDATE chats SET cart_json='{}', paused_until=NULL")
+        self._exec("DELETE FROM kv WHERE key LIKE 'reopened:%' OR key LIKE 'buyer_mode:%'")
+        return n
+
     # --- журнал --------------------------------------------------------------------------
 
     def audit(self, kind: str, payload: dict, chat_key: str | None = None) -> None:

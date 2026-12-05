@@ -71,3 +71,15 @@ async def test_catalog_survives_restart(make_app, shop):
 def test_make_sku_is_unique():
     assert make_sku("Свеча лаванда", set()) == "SVECHA-LAVANDA"
     assert make_sku("Свеча лаванда", {"SVECHA-LAVANDA"}) == "SVECHA-LAVANDA-2"
+
+
+async def test_reset_conversations_keeps_orders(make_app):
+    app = await make_app()
+    chat = app.store.chat("tg", 99)
+    app.store.add_message(chat.chat_key, "user", "привет")
+    chat.cart.add(app.shop, "LAV-200", 1)
+    app.store.save_cart(chat.chat_key, chat.cart)
+    app.store.create_order(chat.chat_key, "ogonek", [], Decimal("1"), "paid", None)
+    assert app.store.reset_conversations() == 1
+    assert app.store.history(chat.chat_key) == [] and app.store.get_chat(chat.chat_key).cart.items == {}
+    assert len(app.store.orders()) == 1

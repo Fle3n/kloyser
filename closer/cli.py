@@ -140,6 +140,11 @@ def main() -> None:
         asyncio.run(chat_loop())
     elif cmd == "doctor":
         sys.exit(asyncio.run(doctor()))
+    elif cmd == "reset-chats":
+        from .store import Store
+
+        n = Store(load_settings().db_path).reset_conversations()
+        print(f"Переписка очищена ({n} сообщений), корзины пусты. Заказы, каталог и журнал на месте.")
     elif cmd == "web":
         asyncio.run(web_only())
     elif cmd == "bot":
@@ -147,5 +152,5 @@ def main() -> None:
 
         asyncio.run(run())
     else:
-        print("Использование: python -m closer [chat|bot|web|doctor]")
+        print("Использование: python -m closer [chat|bot|web|doctor|reset-chats]")
         sys.exit(2)

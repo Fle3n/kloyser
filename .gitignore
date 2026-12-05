@@ -23,3 +23,6 @@ logs/
 Thumbs.db
 .idea/
 .vscode/
+
+# личные заметки к защите — не для публичного репозитория
+docs/defense.md
