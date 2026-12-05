@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from .guard import inspect
+from .limits import OrderLimit
 from .llm import LLM
 from .mcp_gateway import McpError
 from .money import Cart, CartError, describe_lines, money, normalize_contact
@@ -83,12 +84,12 @@ class AgentResult:
 
 
 class SalesAgent:
-    def __init__(self, shop: Shop, store: Store, llm: LLM, payments: PaymentService, autopilot_limit: Decimal):
+    def __init__(self, shop: Shop, store: Store, llm: LLM, payments: PaymentService, order_limit: OrderLimit):
         self.shop = shop
         self.store = store
         self.llm = llm
         self.payments = payments
-        self.autopilot_limit = shop.autopilot_limit or autopilot_limit
+        self.order_limit = order_limit
 
     # --- промпт --------------------------------------------------------------------------
 
@@ -207,7 +208,7 @@ class SalesAgent:
             events.append({"type": "order_replaced", "order_id": reopened.id})
         self.store.set_kv(f"reopened:{chat.chat_key}", "")
         total = chat.cart.total(self.shop)
-        needs_approval = total > self.autopilot_limit
+        needs_approval = self.order_limit.needs_approval(total)
         order = self.store.create_order(chat.chat_key, self.shop.slug, lines_to_json(lines), total,
                                         "pending_approval" if needs_approval else "new", chat.contact)
         if needs_approval:

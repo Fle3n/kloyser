@@ -22,6 +22,7 @@ from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefaul
 
 from .app import Buttons, Closer, quiet_connection_resets
 from .config import load_settings
+from .limits import LimitError
 from .money import CartError
 from .store import Chat, now_iso
 from .storefront import Rows, apply_button, cart_buttons, cart_text, catalog_buttons, catalog_text
@@ -35,7 +36,8 @@ OWNER_HELP = """Я — Клоузер, ИИ-продавец вашего маг
 • Или дайте покупателям ссылку на этого бота.
 Спрашивайте меня о деньгах обычными словами: «сколько заработали за неделю?», «кто не оплатил?», «верни деньги по заказу 5».
 Каталог тоже веду я: «добавь свечу „Кедр“ за 1590», «подними лаванду до 950», «хвоя закончилась».
-Команды: /summary — сводка за сегодня, /orders — последние заказы, /log — журнал решений агента.
+Команды: /summary — сводка за сегодня, /orders — последние заказы, /log — журнал решений агента,
+/limit 20000 — лимит крупного заказа: дороже — счёт только после вашей кнопки (/limit 0 — без лимита).
 /buyer — посмотреть на бота глазами покупателя (сделать тестовый заказ), /owner — вернуться в режим владельца."""
 
 BUYER_HELP = ("🛒 Режим покупателя. Пишите как клиент магазина: «хочу две лавандовые свечи» — или выбирайте в /catalog. "
@@ -49,6 +51,7 @@ BUYER_COMMANDS = [BotCommand(command="catalog", description="Ассортиме�
 OWNER_COMMANDS = [BotCommand(command="summary", description="Сводка за сегодня"),
                   BotCommand(command="orders", description="Последние заказы"),
                   BotCommand(command="log", description="Журнал решений агента"),
+                  BotCommand(command="limit", description="Лимит крупного заказа (0 — без лимита)"),
                   BotCommand(command="buyer", description="Режим покупателя (тестовый заказ)"),
                   BotCommand(command="owner", description="Режим владельца"),
                   *BUYER_COMMANDS[:2]]
@@ -203,6 +206,26 @@ def build_dispatcher(app: Closer, bot: Bot) -> Dispatcher:
             what = p.get("tool") or p.get("decision") or p.get("flags") or ""
             lines.append(f"{e['ts'][11:16]} {e['kind']} {what}")
         await message.answer("\n".join(lines) or "Журнал пуст")
+
+    @dp.message(Command("limit"), F.chat.type == "private")
+    async def on_limit(message: Message) -> None:
+        if not is_owner(message.from_user.id):
+            return
+        arg = (message.text or "").partition(" ")[2].strip()
+        if not arg:
+            await message.answer(f"Лимит крупного заказа: {app.order_limit.describe()}.\n"
+                                 "Дороже — счёт выставляется только после вашей кнопки «Да».\n"
+                                 "Изменить: /limit 20000, без лимита: /limit 0")
+            return
+        try:
+            app.order_limit.set(arg)
+        except LimitError as e:
+            await message.answer(str(e))
+            return
+        if app.order_limit.get() is None:
+            await message.answer("Готово: лимита нет — агент выставляет счёт на любую сумму сам.")
+        else:
+            await message.answer(f"Готово: заказы дороже {app.order_limit.describe()} — только после вашей кнопки «Да».")
 
     @dp.message(Command("buyer"), F.chat.type == "private")
     async def on_buyer(message: Message) -> None:

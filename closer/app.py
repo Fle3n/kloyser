@@ -9,6 +9,7 @@ from typing import Protocol
 
 from .agent import AgentResult, SalesAgent
 from .catalog import CatalogService
+from .limits import OrderLimit
 from .config import Settings
 from .followup import FollowUp, FollowUpAction
 from .llm import LLM, OpenAICompatLLM
@@ -61,9 +62,10 @@ class Closer:
         self.llm = llm or OpenAICompatLLM(settings.llm_api_key, settings.llm_base_url, settings.llm_models,
                                           settings.llm_timeout)
         self.payments = PaymentService(self.mcp, self.shop, self.store)
-        self.sales = SalesAgent(self.shop, self.store, self.llm, self.payments, settings.autopilot_limit)
+        self.order_limit = OrderLimit(self.store, self.shop.autopilot_limit or settings.autopilot_limit)
+        self.sales = SalesAgent(self.shop, self.store, self.llm, self.payments, self.order_limit)
         self.owner = OwnerAgent(self.shop, self.store, self.llm, self.mcp, self.payments, self.catalog,
-                                settings.reminder_after)
+                                settings.reminder_after, self.order_limit)
         self.followup = FollowUp(self.shop, self.store, self.llm, self.payments, settings.reminder_after)
         self.outbox: Outbox | None = None
 
@@ -134,7 +136,7 @@ class Closer:
         o = self.store.order(a["order_id"])
         items = "; ".join(f"{d['name']} × {d['qty']}" for d in o.lines)
         if a["kind"] == "large_order":
-            text = (f"💰 Крупный заказ №{o.id} на {fmt_rub(o.total)} (порог автопилота {fmt_rub(self.sales.autopilot_limit)}).\n"
+            text = (f"💰 Крупный заказ №{o.id} на {fmt_rub(o.total)} (лимит для подтверждения {self.order_limit.describe()}).\n"
                     f"{items}\nВыставить счёт покупателю?")
         else:
             part = a["payload"].get("items")

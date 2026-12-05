@@ -17,6 +17,7 @@ from aiohttp import web
 
 from .app import Buttons, Closer
 from .catalog import CatalogError
+from .limits import LimitError
 from .shop import fmt_rub
 from .store import Chat
 
@@ -93,7 +94,7 @@ def build_web_app(app: Closer, panel_key: str, open_edit: bool = False) -> web.A
     async def shop_info(request: web.Request) -> web.Response:
         return web.json_response({
             "name": app.shop.name, "about": app.shop.about.strip(),
-            "autopilot_limit": fmt_rub(app.sales.autopilot_limit),
+            "order_limit": app.order_limit.describe(),
             "payment_flow": app.payments.flow(), "receipts": app.shop.receipt.enabled,
             "mcp": "локальная копия" if app.mcp.is_mock else app.mcp.url,
             "tools": sorted(app.mcp.tools), "models": app.settings.llm_models,
@@ -185,6 +186,22 @@ def build_web_app(app: Closer, panel_key: str, open_edit: bool = False) -> web.A
                 p = {k: p.get(k) for k in ("tool", "ok", "ms", "result")}
             items.append({"ts": e["ts"], "kind": e["kind"], "chat": e["chat_key"], "payload": p})
         return web.json_response({"log": items})
+
+    @routes.get("/api/settings")
+    async def get_settings(_: web.Request) -> web.Response:
+        limit = app.order_limit.get()
+        return web.json_response({"order_limit": str(limit) if limit is not None else "0",
+                                  "order_limit_text": app.order_limit.describe()})
+
+    @routes.post("/api/settings")
+    async def save_settings(request: web.Request) -> web.Response:
+        require_edit(request)
+        body = await request.json()
+        try:
+            app.order_limit.set(body.get("order_limit"))
+        except LimitError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response({"ok": True, "order_limit_text": app.order_limit.describe()})
 
     @routes.get("/api/approvals")
     async def approvals(_: web.Request) -> web.Response:

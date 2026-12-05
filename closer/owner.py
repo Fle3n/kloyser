@@ -17,6 +17,7 @@ from .mcp_gateway import McpError, YooKassaMCP
 from .payments import PaymentService
 from .shop import Shop, fmt_rub
 from .catalog import CatalogService
+from .limits import LimitError, OrderLimit
 from .store import Store
 
 MSK = timezone(timedelta(hours=3))
@@ -52,6 +53,9 @@ OWNER_TOOLS = [
          "description": {"type": "string"},
          "in_stock": {"type": "boolean"},
          "payment_subject": {"type": "string", "enum": ["commodity", "service", "job"]}}),
+    _fn("set_order_limit", "Изменить лимит крупного заказа: дороже этой суммы счёт выставляется только после "
+        "подтверждения владельца кнопкой. 0 — без лимита.",
+        {"amount": {"type": "string", "description": "Сумма в рублях, например 20000; 0 — без лимита"}}, ["amount"]),
     _fn("remove_product", "Убрать товар из каталога (покупатели больше не смогут его заказать)",
         {"sku": {"type": "string"}}, ["sku"]),
 ]
@@ -84,7 +88,8 @@ def iso_z(dt: datetime | None) -> str | None:
 
 class OwnerAgent:
     def __init__(self, shop: Shop, store: Store, llm: LLM, mcp: YooKassaMCP, payments: PaymentService,
-                 catalog: CatalogService | None = None, reminder_schedule: list[int] | None = None):
+                 catalog: CatalogService | None = None, reminder_schedule: list[int] | None = None,
+                 order_limit: OrderLimit | None = None):
         self.shop = shop
         self.store = store
         self.llm = llm
@@ -92,6 +97,7 @@ class OwnerAgent:
         self.payments = payments
         self.catalog = catalog
         self.reminder_schedule = reminder_schedule or []
+        self.order_limit = order_limit
 
     async def sales_report(self, period: str) -> dict:
         start, end = period_start(period)
@@ -144,6 +150,11 @@ class OwnerAgent:
                                                       chat_key=o.chat_key, order_id=o.id)
                 events.append({"type": "approval_needed", "approval_id": approval_id, "order_id": o.id})
                 return {"ok": True, "note": "Кнопка подтверждения возврата отправлена владельцу."}
+            if name == "set_order_limit":
+                if self.order_limit is None:
+                    return {"ok": False, "error": "Настройка лимита недоступна"}
+                self.order_limit.set(args.get("amount"))
+                return {"ok": True, "limit": self.order_limit.describe()}
             if name in {"list_products", "save_product", "remove_product"} and self.catalog is None:
                 return {"ok": False, "error": "Каталог недоступен"}
             if name == "list_products":
@@ -159,7 +170,7 @@ class OwnerAgent:
             if name == "remove_product":
                 p = self.catalog.remove(str(args["sku"]))
                 return {"ok": True, "removed": f"{p.sku} {p.name}"}
-        except (McpError, IndexError, KeyError, ValueError) as e:
+        except (McpError, IndexError, KeyError, ValueError, LimitError) as e:
             return {"ok": False, "error": str(e) or type(e).__name__}
         return {"ok": False, "error": f"Неизвестный инструмент {name}"}
 
@@ -171,6 +182,8 @@ class OwnerAgent:
                 "Все цифры бери только из инструментов, ничего не придумывай. Перед изменением каталога найди "
                 "товар через list_products; если неясно, какой товар имеется в виду, — уточни. После изменения "
                 "коротко подтверди, что именно поменялось. "
+                f"Лимит крупного заказа сейчас: {self.order_limit.describe() if self.order_limit else 'не задан'} "
+                "(дороже — счёт только после кнопки владельца; 0 — без лимита), владелец может его изменить. "
                 f"Неоплатившим покупателям агент сам напоминает об оплате ({self._schedule_text()}) — "
                 "не советуй владельцу напоминать вручную. Данные меняются со временем: прошлые ответы в истории "
                 "(время в квадратных скобках) были верны на свой момент — не называй их ошибкой и не извиняйся. "

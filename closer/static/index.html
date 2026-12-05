@@ -93,6 +93,16 @@
     <section id="tab-overview">
       <div class="grid" id="metrics"></div>
       <div class="card" style="margin-top:18px">
+        <h2>Лимит крупного заказа</h2>
+        <p class="note" style="margin:0 0 12px">Заказ дороже этой суммы агент выставит только после вашего «Да». 0 — без лимита: агент выставляет счёт на любую сумму сам.</p>
+        <form id="limitForm" style="display:flex;gap:10px;align-items:center;max-width:520px" autocomplete="off">
+          <input name="limit" inputmode="decimal" placeholder="например, 15000">
+          <span class="note" style="white-space:nowrap">₽</span>
+          <button class="btn" type="submit" id="limitBtn">Сохранить</button>
+        </form>
+        <div class="err" id="limitErr"></div>
+      </div>
+      <div class="card">
         <h2>Ждут вашего решения</h2>
         <div id="approvals"></div>
       </div>
@@ -206,12 +216,30 @@ async function loadShop() {
   $('shopName').textContent = s.name; $('chatTitle').textContent = s.name;
   $('chips').innerHTML = [
     `MCP ЮKassa: ${s.mcp === 'локальная копия' ? 'локальная копия' : 'подключён'}`,
-    `${s.tools.length} инструментов`, `модель: ${s.models[0]}`, `автопилот до ${s.autopilot_limit}`,
+    `${s.tools.length} инструментов`, `модель: ${s.models[0]}`,
+    s.order_limit === 'без лимита' ? 'крупные заказы: без лимита' : `подтверждение заказов от ${s.order_limit}`,
     s.receipts ? 'чеки 54-ФЗ' : 'без чеков',
   ].map((t, i) => `<span class="chip ${i > 1 ? 'gray' : ''}">${esc(t)}</span>`).join('');
   $('readonly').classList.toggle('hidden', canEdit);
   $('addCard').classList.toggle('hidden', !canEdit); $('importCard').classList.toggle('hidden', !canEdit);
 }
+
+// --- лимит крупного заказа ---
+async function loadLimit() {
+  const st = await api('/api/settings');
+  const f = $('limitForm');
+  if (document.activeElement !== f.limit) f.limit.value = Number(st.order_limit) ? Number(st.order_limit) : 0;
+  f.limit.disabled = !canEdit; $('limitBtn').disabled = !canEdit;
+  if (!canEdit) $('limitErr').textContent = 'Изменить можно по ссылке кабинета с ключом';
+}
+$('limitForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api('/api/settings', { method: 'POST', body: JSON.stringify({ order_limit: e.target.limit.value }) });
+    $('limitErr').textContent = ''; alert(r.order_limit_text === 'без лимита' ? 'Лимит отключён' : `Лимит: ${r.order_limit_text}`);
+    loadShop(); loadLimit();
+  } catch (err) { $('limitErr').textContent = err.message; }
+});
 
 // --- обзор ---
 async function loadMetrics() {
@@ -352,7 +380,7 @@ $('newChat').onclick = () => { SID = newSid(); lastMsgId = 0; $('msgs').innerHTM
 async function refresh() {
   const tab = document.querySelector('#tabs button.on').dataset.tab;
   try {
-    if (tab === 'overview') await Promise.all([loadMetrics(), loadApprovals(), loadOrders()]);
+    if (tab === 'overview') await Promise.all([loadMetrics(), loadApprovals(), loadOrders(), loadLimit()]);
     if (tab === 'products') await loadProducts();
     if (tab === 'orders') await loadOrders();
     if (tab === 'log') await loadLog();
