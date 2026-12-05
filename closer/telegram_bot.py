@@ -18,9 +18,13 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
 from aiogram.types import BusinessConnection, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
+
 from .app import Buttons, Closer
 from .config import load_settings
+from .money import CartError
 from .store import Chat, now_iso
+from .storefront import Rows, apply_button, cart_buttons, cart_text, catalog_buttons, catalog_text
 
 log = logging.getLogger("closer.telegram")
 HUMAN_TAKEOVER = timedelta(minutes=30)
@@ -34,9 +38,35 @@ OWNER_HELP = """Я — Клоузер, ИИ-продавец вашего маг
 Команды: /summary — сводка за сегодня, /orders — последние заказы, /log — журнал решений агента.
 /buyer — посмотреть на бота глазами покупателя (сделать тестовый заказ), /owner — вернуться в режим владельца."""
 
-BUYER_HELP = ("🛒 Режим покупателя. Пишите как клиент магазина: «хочу две лавандовые свечи». "
+BUYER_HELP = ("🛒 Режим покупателя. Пишите как клиент магазина: «хочу две лавандовые свечи» — или выбирайте в /catalog. "
               "Уведомления владельца и кнопки подтверждения продолжат приходить сюда же. "
               "Оплатить счёт можно тестовой картой ЮKassa. Вернуться: /owner")
+
+
+BUYER_COMMANDS = [BotCommand(command="catalog", description="Ассортимент и цены"),
+                  BotCommand(command="cart", description="Моя корзина"),
+                  BotCommand(command="start", description="Начать сначала")]
+OWNER_COMMANDS = [BotCommand(command="summary", description="Сводка за сегодня"),
+                  BotCommand(command="orders", description="Последние заказы"),
+                  BotCommand(command="log", description="Журнал решений агента"),
+                  BotCommand(command="buyer", description="Режим покупателя (тестовый заказ)"),
+                  BotCommand(command="owner", description="Режим владельца"),
+                  *BUYER_COMMANDS[:2]]
+
+
+def keyboard(rows: Rows) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t, callback_data=d) for t, d in row]
+                                                 for row in rows])
+
+
+async def setup_commands(bot: Bot, owner_id: int | None) -> None:
+    """Меню команд: покупателям — каталог и корзина, владельцу — ещё и отчёты."""
+    try:
+        await bot.set_my_commands(BUYER_COMMANDS, scope=BotCommandScopeDefault())
+        if owner_id:
+            await bot.set_my_commands(OWNER_COMMANDS, scope=BotCommandScopeChat(chat_id=owner_id))
+    except Exception:
+        log.exception("set_my_commands failed")
 
 
 class TelegramOutbox:
@@ -188,14 +218,74 @@ def build_dispatcher(app: Closer, bot: Bot) -> Dispatcher:
         app.store.set_kv(f"buyer_mode:{message.from_user.id}", "0")
         await message.answer("👤 Режим владельца. Спрашивайте о деньгах: «сколько заработали сегодня?», /summary, /orders, /log")
 
+    # --- витрина: ассортимент и корзина кнопками ----------------------------------------------
+
+    def buyer_chat(chat_id: int, first_name: str | None) -> Chat:
+        return app.store.chat("tg", chat_id, customer_name=first_name)
+
+    async def send_catalog(chat: Chat) -> None:
+        await bot.send_message(chat.chat_id, catalog_text(app.shop, chat.cart), reply_markup=keyboard(catalog_buttons(app.shop)))
+
+    async def send_cart(chat: Chat) -> None:
+        await bot.send_message(chat.chat_id, cart_text(app.shop, chat.cart),
+                               reply_markup=keyboard(cart_buttons(app.shop, chat.cart)))
+
+    @dp.message(Command("catalog"), F.chat.type == "private")
+    async def on_catalog(message: Message) -> None:
+        await send_catalog(buyer_chat(message.chat.id, message.from_user.first_name))
+
+    @dp.message(Command("cart"), F.chat.type == "private")
+    async def on_cart(message: Message) -> None:
+        await send_cart(buyer_chat(message.chat.id, message.from_user.first_name))
+
+    @dp.callback_query(F.data.regexp(r"^(add|dec|clear|cart|catalog|checkout)(:|$)"))
+    async def on_shop_button(cb: CallbackQuery) -> None:
+        action, _, sku = cb.data.partition(":")
+        chat = buyer_chat(cb.message.chat.id, cb.from_user.first_name)
+        if action == "catalog":
+            await cb.answer()
+            await send_catalog(chat)
+            return
+        if action == "cart":
+            await cb.answer()
+            await send_cart(chat)
+            return
+        if action == "checkout":
+            if not chat.cart.items:
+                await cb.answer("Корзина пуста — выберите что-нибудь в каталоге", show_alert=True)
+                return
+            await cb.answer("Оформляем")
+            await answer_customer(chat, "Хочу оформить заказ из корзины")
+            return
+        try:
+            note = apply_button(app.shop, chat.cart, action, sku)
+        except CartError as e:
+            await cb.answer(str(e), show_alert=True)
+            return
+        app.store.save_cart(chat.chat_key, chat.cart)
+        app.store.audit("button", {"action": action, "sku": sku}, chat.chat_key)
+        await cb.answer(note)
+        # обновляем то сообщение, на котором нажали кнопку: каталог показывает итог корзины, корзина — состав
+        try:
+            if cb.message.text and cb.message.text.startswith("🛒"):
+                await cb.message.edit_text(cart_text(app.shop, chat.cart),
+                                           reply_markup=keyboard(cart_buttons(app.shop, chat.cart)))
+            else:
+                await cb.message.edit_text(catalog_text(app.shop, chat.cart),
+                                           reply_markup=keyboard(catalog_buttons(app.shop)))
+        except Exception:  # «message is not modified» и подобное — не страшно
+            pass
+
     @dp.message(CommandStart(), F.chat.type == "private")
     async def on_start(message: Message) -> None:
         claim_owner(message.from_user.id)
+        await setup_commands(bot, app.settings.owner_telegram_id)
         if is_owner(message.from_user.id) and not buyer_mode(message.from_user.id):
             await message.answer(OWNER_HELP)
             return
-        chat = app.store.chat("tg", message.chat.id, customer_name=message.from_user.first_name)
+        chat = buyer_chat(message.chat.id, message.from_user.first_name)
         await answer_customer(chat, "Здравствуйте!")
+        await send_catalog(app.store.get_chat(chat.chat_key))
 
     @dp.message(F.chat.type == "private", F.text)
     async def on_private(message: Message) -> None:
@@ -238,6 +328,7 @@ async def run() -> None:
     async with Bot(settings.telegram_bot_token) as bot:
         app.outbox = RoutingOutbox(app, TelegramOutbox(bot, app))
         dp = build_dispatcher(app, bot)
+        await setup_commands(bot, app.settings.owner_telegram_id)
         runner = await start_web(app, settings.web_host, settings.web_port, panel_key_for(app), settings.demo_open_edit)
         background = [asyncio.create_task(app.followup_loop()), asyncio.create_task(daily_summary_loop(app))]
         try:
