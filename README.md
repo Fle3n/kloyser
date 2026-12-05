@@ -4,7 +4,7 @@
 
 Хакатон «Агентизация платежей с MCP ЮKassa», трек 2 «Интегратор».
 
-**Попробовать:** [t.me/Kloyser_bot](https://t.me/Kloyser_bot) — `/catalog`, выберите свечи, оформите заказ и оплатите
+**Код:** [github.com/Fle3n/kloyser](https://github.com/Fle3n/kloyser) · **Попробовать:** [t.me/Kloyser_bot](https://t.me/Kloyser_bot) — `/catalog`, выберите свечи, оформите заказ и оплатите
 [тестовой картой ЮKassa](https://yookassa.ru/developers/payment-acceptance/testing-and-going-live/testing#test-bank-card-data).
 Магазин тестовый, настоящие деньги не списываются.
 
