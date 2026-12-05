@@ -24,6 +24,18 @@ log = logging.getLogger("closer")
 Buttons = list[tuple[str, str]]  # (текст кнопки, callback-данные)
 
 
+def quiet_connection_resets() -> None:
+    """Windows: asyncio пишет в журнал ConnectionResetError, когда сервер закрывает соединение. Это шум, а не сбой."""
+    loop = asyncio.get_running_loop()
+
+    def handler(lp: asyncio.AbstractEventLoop, context: dict) -> None:
+        if isinstance(context.get("exception"), ConnectionResetError):
+            return
+        lp.default_exception_handler(context)
+
+    loop.set_exception_handler(handler)
+
+
 class Outbox(Protocol):
     """Куда отправлять сообщения: Telegram, консоль, тесты."""
 

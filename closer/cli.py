@@ -122,6 +122,9 @@ async def web_only() -> None:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s", force=True)
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    from .app import quiet_connection_resets
+
+    quiet_connection_resets()
     settings = load_settings()
     app = Closer(settings)
     app.outbox = RoutingOutbox(app, None)

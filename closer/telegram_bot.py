@@ -20,7 +20,7 @@ from aiogram.types import BusinessConnection, CallbackQuery, InlineKeyboardButto
 
 from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
 
-from .app import Buttons, Closer
+from .app import Buttons, Closer, quiet_connection_resets
 from .config import load_settings
 from .money import CartError
 from .store import Chat, now_iso
@@ -320,6 +320,7 @@ async def run() -> None:
     settings = load_settings()
     if not settings.telegram_bot_token:
         raise SystemExit("Укажите TELEGRAM_BOT_TOKEN в .env")
+    quiet_connection_resets()
     app = Closer(settings)
     tools = await app.start()
     log.info("MCP: %s, инструменты: %s", "мок" if app.mcp.is_mock else settings.mcp_url, ", ".join(tools))
