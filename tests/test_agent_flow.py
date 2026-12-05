@@ -222,3 +222,46 @@ async def test_agent_state_shows_paid_and_refunded_orders(make_app):
     prompt = app.sales.system_prompt(app.store.get_chat(chat.chat_key))
     assert f"№{order.id} (Свеча «Лаванда», 200 мл × 2)" in prompt
     assert "оплачен, частичный возврат, возвращено 890 ₽" in prompt
+
+
+async def test_buyer_cancels_unpaid_orders_without_owner(make_app):
+    """Живой тест: «отмените все» — агент звал владельца, хотя отмена неоплаченного безопасна."""
+    app = await make_app()
+    chat = app.store.chat("tg", 30)
+    await _checkout(app, chat)
+    app.llm.push(call("add_to_cart", sku="PINE-400", qty=1), call("checkout"), say("Второй счёт"))
+    await app.on_customer_message(app.store.get_chat(chat.chat_key), "и отдельно хвою")
+    app.llm.push(call("cancel_order", all=True), say("Отменил оба заказа"))
+    result = await app.on_customer_message(app.store.get_chat(chat.chat_key), "отмените все заказы")
+    assert [o.status for o in app.store.orders(chat_key=chat.chat_key)] == ["canceled", "canceled"]
+    assert len(result.tool_trace[0]["result"]["canceled"]) == 2
+    assert any("отменил" in text for text, _ in app.outbox.owner)
+    assert not any("Нужен человек" in text for text, _ in app.outbox.owner)
+    # напоминаний по отменённым больше нет
+    app.followup.quiet_hours = None
+    actions = await app.followup.tick(datetime.now(timezone.utc) + timedelta(hours=2))
+    assert actions == []
+
+
+async def test_paid_order_cannot_be_canceled(make_app):
+    app = await make_app()
+    chat = app.store.chat("tg", 31)
+    await _checkout(app, chat)
+    order = app.store.orders(chat_key=chat.chat_key)[0]
+    app.mock.pay(order.yk_id)
+    await app.run_followup_once()
+    app.llm.push(call("cancel_order", order_id=order.id), say("Можно только вернуть деньги"))
+    result = await app.on_customer_message(app.store.get_chat(chat.chat_key), f"отмените заказ {order.id}")
+    assert "возврат" in result.tool_trace[0]["result"]["error"]
+    assert app.store.order(order.id).status == "paid"
+
+
+async def test_canceled_order_paid_anyway_is_noticed(make_app):
+    app = await make_app()
+    chat = app.store.chat("tg", 32)
+    await _checkout(app, chat)
+    order = app.store.orders(chat_key=chat.chat_key)[0]
+    app.store.update_order(order.id, status="canceled")
+    app.mock.pay(order.yk_id)
+    actions = await app.run_followup_once()
+    assert [(a.kind, a.order_id) for a in actions] == [("paid", order.id)]

@@ -82,21 +82,25 @@ class PaymentService:
         return None
 
     async def refresh(self, order: Order) -> Order:
-        """Проверяет статус оплаты в ЮKassa и обновляет заказ."""
-        if not order.yk_id or order.status in {"paid", "canceled", "expired", "refunded", "partially_refunded"}:
+        """Проверяет статус оплаты в ЮKassa и обновляет заказ.
+
+        Отменённый покупателем заказ тоже проверяется: ссылка на оплату в ЮKassa остаётся живой до срока,
+        и если её всё-таки оплатили, заказ становится оплаченным.
+        """
+        if not order.yk_id or order.status in {"paid", "expired", "refunded", "partially_refunded"}:
             return order
         if order.kind == "invoice":
             inv = await self.mcp.call("get_invoice", {"id": order.yk_id})
             details = inv.get("payment_details") or {}
             if inv.get("status") in PAID or details.get("status") in PAID:
                 return self.store.update_order(order.id, status="paid", paid_at=now_iso(), payment_id=details.get("id"))
-            if inv.get("status") in DEAD:
+            if inv.get("status") in DEAD and order.status != "canceled":
                 return self.store.update_order(order.id, status="expired")
             return order
         p = await self.mcp.call("get_payment", {"id": order.yk_id})
         if p.get("status") in PAID:
             return self.store.update_order(order.id, status="paid", paid_at=now_iso())
-        if p.get("status") in DEAD:
+        if p.get("status") in DEAD and order.status != "canceled":
             return self.store.update_order(order.id, status="canceled")
         return order
 

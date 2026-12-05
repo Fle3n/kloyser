@@ -114,6 +114,10 @@ class Closer:
                 chat = self.store.get_chat(ev["chat_key"])
                 who = chat.customer_name or chat.chat_key
                 await self.outbox.to_owner(f"🙋 Нужен человек в диалоге с {who}: {ev.get('reason', '')}")
+            elif t == "orders_canceled":
+                chat = self.store.get_chat(ev["chat_key"])
+                nums = ", ".join(f"№{i}" for i in ev["order_ids"])
+                await self.outbox.to_owner(f"🗑 {chat.customer_name or 'Покупатель'} отменил(а) неоплаченные заказы: {nums}")
             elif t == "order_issued":
                 o = self.store.order(ev["order_id"])
                 await self.outbox.to_owner(f"🧾 Заказ №{o.id} выставлен: {fmt_rub(o.total)} — "

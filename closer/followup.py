@@ -72,14 +72,15 @@ class FollowUp:
     async def tick(self, now: datetime | None = None) -> list[FollowUpAction]:
         now = now or datetime.now(timezone.utc)
         actions: list[FollowUpAction] = []
-        watched = self.store.orders(status="awaiting_payment") + self.store.orders(status="replaced", limit=30)
+        watched = (self.store.orders(status="awaiting_payment") + self.store.orders(status="replaced", limit=30)
+                   + [o for o in self.store.orders(status="canceled", limit=30) if o.yk_id])
         for order in watched:
             try:
                 fresh = await self.payments.refresh(order)
             except McpError as e:
                 log.warning("refresh order %s failed: %s", order.id, e)
                 continue
-            if order.status == "replaced":
+            if order.status in {"replaced", "canceled"}:
                 if fresh.status == "paid":  # покупатель оплатил старую ссылку — сообщим владельцу
                     actions.append(FollowUpAction(order.id, order.chat_key, "paid"))
                 continue
